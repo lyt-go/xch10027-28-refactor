@@ -14,6 +14,83 @@
         </button>
       </div>
     </header>
+    <!-- 航次核对工作台：按原航次号归集，核对号可恢复、同号刷新、签实后结航 -->
+    <div v-if="meta.key === 'research_voyage'" class="voyage-check-panel" data-testid="voyage-check-panel">
+      <h3 class="dash-title">航次核对 · 同轮材料一致归集</h3>
+      <div class="vc-controls">
+        <label class="vc-field">
+          <span>原航次号</span>
+          <input v-model="voyageNumber" data-testid="vc-voyage-no" placeholder="如 voy_5" @keyup.enter="openLatest" />
+        </label>
+        <button class="btn primary" data-testid="vc-open-latest" type="button" :disabled="vcLoading" @click="openLatest">
+          重新打开核对结果
+        </button>
+        <button class="btn" data-testid="vc-issue-full" type="button" :disabled="vcLoading" @click="issueFull">
+          发起整轮核对
+        </button>
+        <label class="vc-field">
+          <span>续办人/船长</span>
+          <input v-model="operator" data-testid="vc-operator" placeholder="船长" />
+        </label>
+      </div>
+      <div class="vc-controls">
+        <label class="vc-field vc-check-no-field">
+          <span>原核对号恢复</span>
+          <input v-model="checkNoInput" data-testid="vc-check-no" placeholder="如 HD-20261203-0001" @keyup.enter="recoverByNo" />
+        </label>
+        <button class="btn" data-testid="vc-recover" type="button" :disabled="vcLoading" @click="recoverByNo">
+          用原核对号恢复
+        </button>
+        <label class="vc-field">
+          <span>断包演练阶段</span>
+          <select v-model="stageInput" data-testid="vc-stage">
+            <option value="">整轮一次归集</option>
+            <option value="plankton">读完浮游后中断</option>
+            <option value="benthos">读完底栖后中断</option>
+            <option value="sediment">读完沉积物后中断</option>
+          </select>
+        </label>
+        <button class="btn ghost" data-testid="vc-issue-staged" type="button" :disabled="vcLoading" @click="issueStaged">
+          发出并模拟回包中断
+        </button>
+      </div>
+      <p v-if="vcError" class="error-text vc-error" data-testid="vc-error" role="alert">{{ vcError }}</p>
+      <div v-if="vcRecover" class="vc-result" data-testid="vc-result">
+        <div class="vc-result-head">
+          <strong data-testid="vc-check-no">{{ vcRecover.check.check_no }}</strong>
+          <span class="vc-status-tag" :class="vcRecover.verdict.can_close ? 'vc-ok' : 'vc-hold'">
+            {{ vcRecover.check.status }}
+          </span>
+          <span class="vc-close-badge" :class="vcRecover.verdict.can_close ? 'vc-ok' : 'vc-hold'" data-testid="vc-can-close">
+            {{ vcRecover.verdict.can_close ? '可凭整份材料结航' : '暂不能结航 · 需核对/续办' }}
+          </span>
+        </div>
+        <div class="vc-counts" data-testid="vc-counts">
+          <span v-for="cat in vcRecover.live.categories" :key="cat.key" class="vc-count-chip">
+            {{ cat.label }}：<strong>{{ cat.count }}</strong> 条
+            <em v-if="cat.handler">（经办人 {{ cat.handler }}）</em>
+          </span>
+          <span class="vc-count-chip vc-total">总量：<strong>{{ vcRecover.live.total_surveys }}</strong></span>
+        </div>
+        <ul class="vc-reasons" data-testid="vc-reasons">
+          <li v-for="(reason, idx) in vcRecover.verdict.reasons" :key="idx">{{ reason }}</li>
+        </ul>
+        <div v-if="vcDriftText" class="vc-drift" data-testid="vc-drift">{{ vcDriftText }}</div>
+        <p class="vc-owner" data-testid="vc-owner">
+          续办：<strong>{{ vcRecover.verdict.continuation_owner.role }}</strong>
+          （{{ vcRecover.verdict.continuation_owner.owner }}）
+        </p>
+        <div class="vc-actions">
+          <button class="btn" data-testid="vc-refresh" type="button" :disabled="vcLoading" @click="refreshSameNo">
+            用原核对号刷新归集
+          </button>
+          <button class="btn primary" data-testid="vc-sign" type="button" :disabled="vcLoading" @click="signCurrent">
+            签实整份材料
+          </button>
+          <span class="vc-hint">签实后在下方航次表对原航次点击「完成航次」；未签实或关联已变更时，航次会留在「待补」，可继续补办。</span>
+        </div>
+      </div>
+    </div>
     <!-- 跨模块数据看板: 仅特定模块展示 -->
     <div v-if="meta.key === 'station_register'" class="dashboard-panel">
       <h3 class="dash-title">海洋监测数据看板</h3>
@@ -148,7 +225,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+
 import { useWorkbench } from '@/composables/useWorkbench'
+import { useVoyageCheck } from '@/composables/useVoyageCheck'
 
 const props = defineProps<{ moduleKey: string }>()
 
@@ -174,7 +254,40 @@ const {
   openCreate,
   submitCreate,
   runAction,
+  reload,
 } = useWorkbench(props.moduleKey)
+
+const {
+  voyageNumber,
+  checkNoInput,
+  stageInput,
+  operator,
+  loading: vcLoading,
+  actionError: vcError,
+  recover: vcRecover,
+  openLatest,
+  recoverByNo,
+  issueFull,
+  issueStaged,
+  refreshSameNo,
+  signCurrent,
+} = useVoyageCheck()
+
+const vcDriftText = computed(() => {
+  const verdict = vcRecover.value?.verdict
+  if (!verdict) return ''
+  const parts: string[] = []
+  for (const change of verdict.drift.added) {
+    parts.push(`新增${change.category_label}记录#${change.record_id}`)
+  }
+  for (const change of verdict.drift.removed) {
+    parts.push(`移出${change.category_label}记录#${change.record_id}`)
+  }
+  for (const change of verdict.drift.changed) {
+    parts.push(`${change.category_label}记录#${change.record_id}归属更正`)
+  }
+  return parts.length ? `关联变更明细：${parts.join('；')}` : ''
+})
 </script>
 
 <style scoped>
@@ -315,5 +428,126 @@ const {
 .cross-links-cell .cross-link-tag {
   display: block;
   margin: 1px 0;
+}
+.voyage-check-panel {
+  background: linear-gradient(135deg, #f3f0ff 0%, #eef6ff 100%);
+  border: 1px solid #c7cdf5;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.vc-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-bottom: 10px;
+}
+.vc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #555;
+}
+.vc-field input,
+.vc-field select {
+  min-width: 180px;
+  padding: 6px 8px;
+  border: 1px solid #b9c2e8;
+  border-radius: 5px;
+  font-size: 13px;
+  background: #fff;
+}
+.vc-check-no-field input {
+  min-width: 240px;
+}
+.vc-error {
+  margin: 6px 0;
+}
+.vc-result {
+  margin-top: 12px;
+  background: #fff;
+  border: 1px solid #d8dcf2;
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+.vc-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.vc-status-tag,
+.vc-close-badge {
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+}
+.vc-ok {
+  background: #e8f8f0;
+  color: #1e8449;
+  border-color: #9ad9bd;
+}
+.vc-hold {
+  background: #fef5e7;
+  color: #b9770e;
+  border-color: #f5cba7;
+}
+.vc-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.vc-count-chip {
+  background: #f4f6ff;
+  border: 1px solid #dde3fb;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: #333;
+}
+.vc-count-chip em {
+  color: #777;
+  font-style: normal;
+  font-size: 11px;
+}
+.vc-total {
+  background: #e8f4fd;
+  border-color: #bdd7ee;
+}
+.vc-reasons {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: #444;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.vc-drift {
+  font-size: 12px;
+  color: #8a4b08;
+  background: #fdf3e7;
+  border-radius: 5px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+.vc-owner {
+  font-size: 13px;
+  color: #2c3e50;
+  margin: 4px 0 10px;
+}
+.vc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.vc-hint {
+  font-size: 11px;
+  color: #888;
+  flex-basis: 100%;
 }
 </style>

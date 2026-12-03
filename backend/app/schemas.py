@@ -19,6 +19,10 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    #: 航次核对准入等流程返回的结构化结论（原因、漂移、续办人等）。
+    assessment: dict[str, Any] | None = None
+    #: 动作顺带产生的业务对象（如发起的航次核对轮次）。
+    check: dict[str, Any] | None = None
 
 
 class EntryPayload(BaseModel):

@@ -5,6 +5,8 @@ from fastapi import APIRouter, Path, Query
 
 from app.store import store
 from app.services.cross_module import CrossModule
+from app.services.voyage_check import voyage_check_service
+from app.services.voyage_materials import collect_voyage_materials
 
 router = APIRouter(prefix="/api/analysis", tags=["跨模块分析"])
 
@@ -196,20 +198,49 @@ def pollution_risk_map() -> dict:
 
 @router.get("/voyage-survey-report/{voyage_number}")
 def voyage_survey_report(voyage_number: str = Path(...)) -> dict:
-    """航次调查汇总"""
+    """航次调查汇总：按原航次号条件在同一快照内归集分项与总量。
+
+    原有返回字段保持不变；新增 ``consistent`` / ``material_signature`` /
+    ``categories`` / ``latest_check`` 用于核对轮次判定与“刷新后说清差异”。
+    """
     voyage_id = next((r.get("id") for r in store.rows("research_voyage")
                       if r.get("航次编号") == voyage_number), 0)
-    voyage = store.find("research_voyage", voyage_id)
-    plankton = [r for r in store.rows("plankton_survey") if voyage_number in r.get("备注说明", "")]
-    benthos = [r for r in store.rows("benthos_survey") if voyage_number in r.get("备注说明", "")]
-    sediment = [r for r in store.rows("sediment_analysis") if voyage_number in r.get("备注说明", "")]
+    voyage = store.find("research_voyage", voyage_id) if voyage_id else None
+    material = collect_voyage_materials(store, voyage_number, include_records=False)
     coop = store.rows("cooperation_unit")
+    latest_check = voyage_check_service.latest_for_voyage(voyage_number)
     return {
-        "voyage": voyage, "plankton_surveys": len(plankton),
-        "benthos_surveys": len(benthos), "sediment_analyses": len(sediment),
-        "total_surveys": len(plankton) + len(benthos) + len(sediment),
+        "voyage": voyage,
+        "plankton_surveys": material["plankton_surveys"],
+        "benthos_surveys": material["benthos_surveys"],
+        "sediment_analyses": material["sediment_analyses"],
+        "total_surveys": material["total_surveys"],
         "cooperation_units": len(coop),
         "active_cooperation": len([c for c in coop if c.get("status") == "协作中"]),
+        "consistent": True,
+        "material_signature": material["signature"],
+        "categories": [
+            {
+                "key": category["key"],
+                "label": category["label"],
+                "count": category["count"],
+                "record_ids": category["record_ids"],
+                "handler": category["handler"],
+            }
+            for category in material["categories"]
+        ],
+        "latest_check": (
+            None
+            if latest_check is None
+            else {
+                "check_no": latest_check.get("check_no"),
+                "status": latest_check.get("status"),
+                "complete": latest_check.get("complete"),
+                "interrupted": latest_check.get("interrupted"),
+                "signed_at": latest_check.get("signed_at"),
+                "signer": latest_check.get("signer"),
+            }
+        ),
     }
 
 

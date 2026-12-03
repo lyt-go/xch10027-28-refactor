@@ -5,7 +5,7 @@ import csv
 import io
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
@@ -73,13 +73,29 @@ def export_entries(
     )
 
 
-@router.get("/{module}/{entry_id}", response_model=dict)
+@router.get("/{module}/{entry_id:int}", response_model=dict)
 def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     service = require_service(module)
     entry = service.get_entry(entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
     return entry
+
+
+@router.patch("/{module}/{entry_id:int}", response_model=ActionResult)
+@router.put("/{module}/{entry_id:int}", response_model=ActionResult)
+def update_entry(module: str, entry_id: int, body: dict[str, Any] = Body(default_factory=dict)) -> ActionResult:
+    """局部更新登记字段（复查更正、航次号改挂等补办动作）。
+
+    兼容两种请求体：``{"values": {字段: 值}}``（与登记契约一致）或直接
+    ``{字段: 值}``；只接受模块 LIST_FIELDS 白名单内的字段。
+    """
+    service = require_service(module)
+    raw_values = body.get("values") if isinstance(body, dict) and isinstance(body.get("values"), dict) else body
+    entry, problems = service.update_entry(entry_id, raw_values or {})
+    if entry is None:
+        raise HTTPException(status_code=404, detail="；".join(problems or [f"{service.ENTITY} {entry_id} 不存在"]))
+    return ActionResult(ok=True, message=f"{service.ENTITY}已更新", entry=entry)
 
 
 @router.post("/{module}", response_model=ActionResult)
@@ -91,8 +107,16 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
-@router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
+@router.post("/{module}/{entry_id:int}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    outcome = service.run_action(entry_id, payload.action.strip(), payload.remark)
+    entry, message = outcome[0], outcome[1]
+    extra = outcome[2] if len(outcome) > 2 and isinstance(outcome[2], dict) else {}
+    return ActionResult(
+        ok=entry is not None,
+        message=message,
+        entry=entry,
+        assessment=extra.get("assessment"),
+        check=extra.get("check"),
+    )

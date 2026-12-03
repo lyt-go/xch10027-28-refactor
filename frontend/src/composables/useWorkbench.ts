@@ -107,8 +107,10 @@ export function useWorkbench(moduleKey: string) {
     errorMessage.value = ''
     try {
       const result = await applyAction(meta.key, Number(row.id), action)
-      if (!result.ok) throw new Error(result.message)
+      // 业务拦截（如完成航次未过核对准入、航次留在待补）也要刷新列表，
+      // 让行上的新状态（待补/核对号）立即反映出来，再展示后端说明。
       await reload()
+      if (!result.ok) throw new Error(result.message)
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
     }

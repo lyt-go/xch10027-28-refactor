@@ -48,6 +48,19 @@ class BaseModuleService:
         with store.edit(self.MODULE):
             return self._create_entry(values)
 
+    def update_entry(
+        self, entry_id: int, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """按 LIST_FIELDS 白名单局部更新记录（用于复查更正、航次改挂等补办）。"""
+        with store.edit(self.MODULE):
+            entry = store.find(self.MODULE, entry_id)
+            if entry is None:
+                return None, [f"{self.ENTITY} {entry_id} 不存在或已归档"]
+            for field, value in (values or {}).items():
+                if field in self.LIST_FIELDS and value is not None:
+                    entry[field] = value
+            return entry, []
+
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
             field for field in self.REQUIRED_FIELDS
@@ -57,14 +70,21 @@ class BaseModuleService:
             return None, missing
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
-        entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        # 部分登记载荷可能只给必填字段；可空文本字段统一落为空串而非 None，
+        # 避免跨模块子串匹配遇到 null 字段时抛 TypeError。
+        entry.update({
+            field: ("" if values.get(field) is None else values.get(field))
+            for field in self.LIST_FIELDS
+        })
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, remark: str | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
             return self._run_action(entry_id, action)
 

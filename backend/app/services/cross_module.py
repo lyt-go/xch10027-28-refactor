@@ -267,18 +267,23 @@ class CrossModule:
 
     @staticmethod
     def chain_voyage_to_coop(store, voyage_number: str) -> dict:
+        from app.services.voyage_materials import voyage_link_counts
+
         voyages = [r for r in store.rows("research_voyage")
                    if r.get("航次编号") == voyage_number]
         coop = store.rows("cooperation_unit")
-        plankton_s = [r for r in store.rows("plankton_survey") if voyage_number in r.get("备注说明", "")]
-        benthos_s = [r for r in store.rows("benthos_survey") if voyage_number in r.get("备注说明", "")]
-        sediment_s = [r for r in store.rows("sediment_analysis") if voyage_number in r.get("备注说明", "")]
-        surveys = {"plankton": len(plankton_s), "benthos": len(benthos_s), "sediment": len(sediment_s)}
+        # 与航次列表、航次汇总共用同一归集入口：原航次号条件 + 一致性快照。
+        links = voyage_link_counts(store, voyage_number)
+        surveys = {"plankton": links["plankton"], "benthos": links["benthos"],
+                   "sediment": links["sediment"]}
         active_coop = [c for c in coop if c.get("status") == "协作中"]
         return {
             "voyage": voyage_number, "voyage_detail": voyages[:3],
             "cooperation_units": len(coop), "active_coop": len(active_coop),
             "survey_counts": surveys,
+            "survey_total": links["total"],
+            "material_signature": links["signature"],
+            "consistent_snapshot": True,
             "outcome": "高效" if sum(surveys.values()) > 2 else "进行中",
         }
 
